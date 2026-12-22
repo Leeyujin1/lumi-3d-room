@@ -453,14 +453,68 @@ class Home(Life):
   self.forecast=queue.SimpleQueue()
   threading.Thread(target=fetch,args=(self.forecast,),daemon=True).start()
 
+ def _make_pill_img(self,w,h,fill_rgba,outline_rgba=None):
+  S=2
+  im=Image.new('RGBA',(w*S,h*S),(0,0,0,0))
+  dr=ImageDraw.Draw(im)
+  r=h*S//2
+  dr.rounded_rectangle([1,1,w*S-2,h*S-2],radius=r,fill=fill_rgba,outline=outline_rgba,width=2 if outline_rgba else 0)
+  return ImageTk.PhotoImage(im.resize((w,h),Image.Resampling.LANCZOS))
+
+ def _draw_hud(self):
+  c=self.r.c
+  c.delete('glass_hud')
+  self._hud_imgs=[]
+  W=self.r.W
+  items=[
+   ('놀기',lambda:self.menu('play')),
+   ('청소'+('' if len(self.mess)==0 else ' '+str(len(self.mess))),self.clean_request),
+   ('상점',lambda:self.menu('shop')),
+   ('꾸미기',lambda:self.menu('style')),
+   ('생활',lambda:self.menu('life')),
+   ('우리 집',lambda:self.menu('hub')),
+  ]
+  btn_w=56
+  gap=5
+  coin_w=92
+  total_w=coin_w+gap+len(items)*btn_w+(len(items)-1)*gap+14
+  h=36
+  x0=max(12,W-12-total_w)
+  y0=12
+  # Outer true-transparent rounded glass capsule!
+  bg_im=self._make_pill_img(total_w,h,(24,18,40,168),(255,180,215,65))
+  self._hud_imgs.append(bg_im)
+  c.create_image(x0,y0,image=bg_im,anchor='nw',tags=('glass_hud',))
+  # Coin dot + crisp text
+  c.create_oval(x0+13,y0+14,x0+22,y0+23,fill='#ffdc89',outline='',tags=('glass_hud',))
+  self._hud_coin_id=c.create_text(x0+28,y0+h//2,text=str(self.coins())+' 코인',anchor='w',fill='#ffdc89',font=('Pretendard',9,'bold'),tags=('glass_hud',))
+  # Individual floating rounded buttons!
+  cx=x0+coin_w+6
+  for idx,(label,fn) in enumerate(items):
+   tag='hud_btn_'+str(idx)
+   p_norm=self._make_pill_img(btn_w,26,(56,42,84,185),(180,150,220,55))
+   p_hov=self._make_pill_img(btn_w,26,(255,96,136,215),(255,175,205,130))
+   self._hud_imgs.extend([p_norm,p_hov])
+   iid=c.create_image(cx,y0+5,image=p_norm,anchor='nw',tags=('glass_hud',tag))
+   tid=c.create_text(cx+btn_w//2,y0+h//2,text=label,fill='#f4eef9',font=('Pretendard',9,'bold'),tags=('glass_hud',tag))
+   def bind_btn(t,img_id,pn,ph,cb):
+    c.tag_bind(t,'<Enter>',lambda e:(c.itemconfigure(img_id,image=ph),c.configure(cursor='hand2')))
+    c.tag_bind(t,'<Leave>',lambda e:(c.itemconfigure(img_id,image=pn),c.configure(cursor='')))
+    c.tag_bind(t,'<Button-1>',lambda e:cb())
+   bind_btn(tag,iid,p_norm,p_hov,fn)
+   if idx==1:self._hud_broom_id=tid
+   cx+=btn_w+gap
+  c.tag_raise('glass_hud')
+  self._hud_sig=(self.r.W,self.coins(),len(self.mess))
+
  def setup(self):
   c=self.r.c
-  self.top=tk.Frame(c,bg='#31243f');self.top.place(relx=1,x=-12,y=12,anchor='ne')
-  self.bank=tk.Label(self.top,bg='#31243f',fg='#ffdc89',font=('Malgun Gothic',10,'bold'),padx=9)
-  self.bank.pack(side='left')
-  for text,fn in [('같이 놀기',lambda:self.menu('play')),('청소',self.clean_request),('상점',lambda:self.menu('shop')),('꾸미기',lambda:self.menu('style')),('생활',lambda:self.menu('life'))]:
-   b=self.g['button'](self.top,text,fn);b.configure(padx=9,pady=6);b.pack(side='left',padx=1)
-   if text=='청소':self.broom=b
+  # Keep hidden dummy self.top so studio.py's self.top call never errors!
+  self.top=tk.Frame(c,bg='#1b1530')
+  self.bank=tk.Label(self.top)
+  self.broom=tk.Button(self.top)
+  self._hud_imgs=[];self._hud_sig=None;self._hud_coin_id=None;self._hud_broom_id=None
+  self._draw_hud()
   self.r.hint='캐릭터 클릭  확대    ·    머리 쓸기  ♥    ·    가구 클릭  이용    ·    우클릭  회전    ·    빈 곳 드래그  시점'
   self.r.tip.configure(text=self.r.hint)
   self.overlay_time=-1
@@ -479,8 +533,11 @@ class Home(Life):
   r=self.r;c=r.c;now=time.monotonic()
   if now-self.ui_clock<.065:return
   self.ui_clock=now
-  self.bank.configure(text='●  '+str(self.coins())+' 코인')
-  self.broom.configure(text='청소 '+str(len(self.mess)))
+  sig=(self.r.W,self.coins(),len(self.mess))
+  if sig!=getattr(self,'_hud_sig',None):
+   self._draw_hud()
+  else:
+   c.tag_raise('glass_hud')
   c.delete('effects')
   label='effects'
   for i,(msg,end) in list(self.words.items()):
@@ -488,7 +545,7 @@ class Home(Life):
     self.words.pop(i,None);continue
    if i not in r.bounds or self.people[i].get('hover'):continue
    a,b,d,_=r.bounds[i];u=max(96,min(r.W-96,(a+d)/2));v=max(79,b-22)
-   text=c.create_text(u,v,text=msg,font=('Malgun Gothic',10,'bold'),fill='#4a2a44',tags=label)
+   text=c.create_text(u,v,text=msg,font=('Pretendard',10,'bold'),fill='#4a2a44',tags=label)
    x,y,x2,y2=c.bbox(text)
    if any(other.get('hover') and j in r.bounds and
           x-9<r.bounds[j][2] and x2+9>r.bounds[j][0] and
@@ -521,7 +578,7 @@ class Home(Life):
   t.geometry('+%d+%d'%(self.g['root'].winfo_rootx()+155+max(0,(self.r.W-900)//2),self.g['root'].winfo_rooty()+80))
   body=tk.Frame(t,bg='#301f38',padx=18,pady=14);body.pack()
   def line(s,big=False):
-   w=tk.Label(body,text=s,font=('Malgun Gothic',14 if big else 10,'bold'),bg='#301f38',fg='#ffdbac' if big else '#ffe8ed',pady=6);w.pack();return w
+   w=tk.Label(body,text=s,font=('Pretendard',14 if big else 10,'bold'),bg='#301f38',fg='#ffdbac' if big else '#ffe8ed',pady=6);w.pack();return w
   def row(buttons):
    f=tk.Frame(body,bg='#301f38');f.pack(fill='x')
    for text,cmd in buttons:

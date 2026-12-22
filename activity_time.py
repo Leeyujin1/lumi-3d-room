@@ -35,9 +35,17 @@ def line(life,i):
  return title,left(life,a),max(0,min(1,1-(a['until']-life.clock)/duration))
 class Timers(tk.Canvas):
  def __init__(self,root,life):
-  super().__init__(root,width=876,height=38,bg='#301f38',highlightthickness=0)
-  self.life=life;self.prev=None
+  super().__init__(root,width=876,height=40,bg=root.cget('bg'),highlightthickness=0)
+  self.life=life;self.prev=None;self._imgs=[]
   self.bind('<Configure>',lambda e:self.refresh())
+ def _card_img(self,w,h,fill_rgba,outline_rgba,radius=12):
+  try:
+   from PIL import Image,ImageDraw,ImageTk
+   S=2;im=Image.new('RGBA',(w*S,h*S),(0,0,0,0))
+   ImageDraw.Draw(im).rounded_rectangle([1,1,w*S-2,h*S-2],radius=radius*S,fill=fill_rgba,outline=outline_rgba,width=2)
+   return ImageTk.PhotoImage(im.resize((w,h),Image.Resampling.LANCZOS))
+  except Exception:
+   return None
  def refresh(self):
   l=self.life
   entries=[line(l,i) for i in (l.lumi,l.cat)]
@@ -55,14 +63,22 @@ class Timers(tk.Canvas):
   extra_width=max(0,self.winfo_width()-876)//3
   key=extra_width,tuple((n,s,round(f*150)) for n,s,f in entries+[extra])
   if self.prev==key:return
-  self.prev=key;self.delete('all')
-  for (n,sec,f),title,x,w,c in zip(entries+[extra],('루미','고양이','우리 집'),(0,324,648),(316,316,228),('#ffafd6','#8de4dc','#ffda93')):
+  self.prev=key;self.delete('all');self._imgs=[]
+  for (n,sec,f),title,x,w,c in zip(entries+[extra],('루미','고양이','우리 집'),(0,324,648),(316,316,228),('#ff6b98','#7ce8a8','#ffda8a')):
    x+=extra_width*(0 if x==0 else 1 if x==324 else 2)
    w+=extra_width
-   self.create_rectangle(x,1,x+w,37,fill='#493153',outline='')
-   self.create_rectangle(x,1,x+3,37,fill=c,outline='')
-   self.create_text(x+12,17,text=title,anchor='w',font=('Malgun Gothic',10,'bold'),fill=c)
-   self.create_text(x+69,17,text=n,anchor='w',font=('Malgun Gothic',10,'bold'),fill='#fff3ec')
-   self.create_text(x+w-11,17,text=sec,anchor='e',font=('Consolas',12,'bold'),fill=c)
-   if f:self.create_rectangle(x+4,34,x+4+(w-4)*f,37,fill=c,outline='')
+   bg_im=self._card_img(w,36,(26,20,44,235),(78,56,98,175),12)
+   if bg_im is not None:
+    self._imgs.append(bg_im)
+    self.create_image(x,2,image=bg_im,anchor='nw')
+   else:
+    r=12;x0,y0,x1,y1=x+1,2,x+w-1,38
+    self.create_polygon(x0+r,y0,x1-r,y0,x1,y0,x1,y0+r,x1,y1-r,x1,y1,x1-r,y1,x0+r,y1,x0,y1,x0,y1-r,x0,y0+r,x0,y0,fill='#1a142c',outline='#4e3862',width=1,smooth=True,splinesteps=16)
+   self.create_oval(x+12,16,x+19,23,fill=c,outline='')
+   self.create_text(x+25,19,text=title,anchor='w',font=('Pretendard',9,'bold'),fill=c)
+   self.create_text(x+76,19,text=n,anchor='w',font=('Pretendard',9,'bold'),fill='#f2ecf8')
+   self.create_text(x+w-13,19,text=sec,anchor='e',font=('Pretendard',10,'bold'),fill=c)
+   if f>0.01:
+    pw=max(6,int((w-24)*f))
+    self.create_line(x+12,33,x+12+pw,33,fill=c,width=2.5,capstyle='round')
 

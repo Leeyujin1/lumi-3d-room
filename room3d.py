@@ -16,6 +16,12 @@ def tint(col,f):
  return tuple(min(255,round(int(col[i:i+2],16)*f)) for i in (1,3,5))
 
 class Room:
+ def _pill(self,w,h,fill_rgba,outline_rgba=None):
+  S=2
+  im=Image.new('RGBA',(w*S,h*S),(0,0,0,0))
+  ImageDraw.Draw(im).rounded_rectangle([1,1,w*S-2,h*S-2],radius=h*S//2,fill=fill_rgba,outline=outline_rgba,width=2 if outline_rgba else 0)
+  return ImageTk.PhotoImage(im.resize((w,h),Image.Resampling.LANCZOS))
+
  def __init__(self,g):
   self.g=g;self.cfg=g['cfg'];self.src=g['scene']
   self.W=900
@@ -35,10 +41,17 @@ class Room:
   self.c.bind('<Button-3>',self.rotate)
   with Image.open(g['D']/'poster.png') as src:self.poster=src.convert('RGBA').resize((240,340),Image.Resampling.LANCZOS)
   self.c.bind('<MouseWheel>',self.scroll)
-  self.tip=tk.Label(self.c,text='빈 곳 드래그  시점 회전    ·    휠  높이    ·    가구 우클릭  90° 회전',font=('Malgun Gothic',9),bg='#31243f',fg='#ffdfc4')
+  self.tip=tk.Label(self.c,text='빈 곳 드래그  시점 회전    ·    휠  높이    ·    가구 우클릭  90° 회전',font=('Pretendard',9),bg='#181228',fg='#ddd2f0',padx=8,pady=2)
   self.tip.place(x=9,y=self.H-28)
   self.home=tk.Button(self.c,text='시점 초기화',command=self.reset,relief='flat',bg='#503655',fg='white',cursor='hand2')
-  self.home.place(relx=1,x=-10,y=self.H-35,anchor='ne')
+  self._pill_imgs=[];self._sw_items={}
+  self._home_img=self._pill(88,28,(28,20,46,190),(255,180,215,85))
+  self._home_img_h=self._pill(88,28,(255,96,136,215),(255,185,215,150))
+  self._home_iid=self.c.create_image(self.W-12,self.H-10,image=self._home_img,anchor='se',tags=('r3d_hud','r3d_home'))
+  self._home_tid=self.c.create_text(self.W-56,self.H-24,text='시점 초기화',fill='#f5f0fb',font=('Pretendard',9,'bold'),tags=('r3d_hud','r3d_home'))
+  self.c.tag_bind('r3d_home','<Enter>',lambda e:(self.c.itemconfigure(self._home_iid,image=self._home_img_h),self.c.configure(cursor='hand2')))
+  self.c.tag_bind('r3d_home','<Leave>',lambda e:(self.c.itemconfigure(self._home_iid,image=self._home_img),self.c.configure(cursor='')))
+  self.c.tag_bind('r3d_home','<Button-1>',lambda e:self.reset())
   self.door_layer=self.c.create_image(0,0,anchor='nw')
   self.sizes=self.sizes.copy();self.defaults=self.defaults.copy()
   import more
@@ -49,22 +62,44 @@ class Room:
   self.last=None
   self.balcony=False;self.opened=False;self.near=False
   self.hint=self.tip.cget('text')+'    ·    WC 클릭  문 열기/닫기'
-  self.tip.configure(text=self.hint)
+  self.tip.configure(text=self.hint,bg='#141026',fg='#c9bddb',font=('Pretendard',8,'bold'),padx=14,pady=4)
   self.c.bind('<Motion>',self.door_hover)
   self.c.bind('<Leave>',lambda e:self.door_hover(None))
-  self.switches={}
+  self.switches={};self._sw_btns={}
   for j,(key,label) in enumerate([('main_light','방 조명'),('lamp','스탠드')]):
-   btn=tk.Button(self.c,command=lambda k=key:self.switch(k),relief='flat',cursor='hand2',padx=10)
-   btn.place(x=12+j*112,y=12)
+   btn=tk.Button(self.c,command=lambda k=key:self.switch(k))
+   btn.place=lambda *a,**k:None;btn.place_configure=lambda *a,**k:None
    self.switches[key]=(btn,label)
+   px=12+j*104
+   im_on=self._pill(96,30,(255,220,145,255),(255,245,205,220))
+   im_off=self._pill(96,30,(28,20,46,245),(180,150,220,120))
+   self._pill_imgs.extend([im_on,im_off])
+   # Real tk.Label clickable rounded pill -> 100% immune to canvas z-order/drag!
+   lb=tk.Label(self.c,text=label,image=im_off,compound='center',
+    font=('Pretendard',9,'bold'),fg='#f5f0fb',bg='#1c142e',
+    bd=0,highlightthickness=0,cursor='hand2')
+   lb.place(x=px,y=12,width=96,height=30)
+   lb.bind('<Button-1>',lambda e,k=key:(self.switch(k),'break')[1])
+   lb.bind('<ButtonRelease-1>',lambda e:'break')
+   self._sw_btns[key]=(lb,im_on,im_off,label)
    self.caption(key)
+  # ── Spinning Watermelon Vinyl LP Turntable Deck (clickable ON/OFF + floating notes!) ──
+  self._lp_on=True;self._lp_deg=0.0;self._lp_notes=[];self._lp_beat=0.0;self._lp_mm=None;self._lp_live=False
+  self._lp_w,self._lp_h=186,108
+  self._lp=tk.Canvas(self.c,width=self._lp_w,height=self._lp_h,bg='#141026',highlightthickness=1,highlightbackground='#4a3362',cursor='hand2')
+  self._lp.place(x=12,y=self.H-142,width=self._lp_w,height=self._lp_h)
+  self._lp.bind('<Button-1>',lambda e:self._toggle_lp())
+  self._draw_lp()
+  self._tick_lp()
   self.life.setup()
  def resize_view(self,width,height):
   if (width,height)==(self.W,self.H) or min(width,height)<160:return
   self.W,self.H=width,height
   self.c.place_configure(width=width,height=height)
   self.tip.place_configure(y=height-28)
-  self.home.place_configure(y=height-35)
+  if hasattr(self,'_lp'):self._lp.place_configure(x=12,y=height-142)
+  self.c.coords(self._home_iid,width-12,height-10)
+  self.c.coords(self._home_tid,width-56,height-24)
   self.last=None
   self.life.lastfx=-10
   self.life.ui_clock=0
@@ -72,6 +107,112 @@ class Room:
  def caption(self,key):
   btn,label=self.switches[key];on=self.cfg.get(key,True)
   btn.configure(text=label+(' 끄기' if on else ' 켜기'),bg='#ffe0ac' if on else '#514062',fg='#492535' if on else '#fff3eb')
+  if hasattr(self,'_sw_btns') and key in self._sw_btns:
+   lb,im_on,im_off,txt=self._sw_btns[key]
+   lb.configure(image=im_on if on else im_off,text=('● ' if on else '○ ')+txt,fg='#381e12' if on else '#f5f0fb',bg='#ffdc91' if on else '#1c142e')
+   lb.lift()
+ def _toggle_lp(self):
+  self._lp_on=not self._lp_on
+  self._draw_lp()
+ def _draw_lp(self):
+  import math
+  c=self._lp;c.delete('all')
+  cx,cy=50,56
+  # Warm walnut/obsidian platter base shadow
+  c.create_oval(cx-42,cy-42,cx+42,cy+42,fill='#0b0816',outline='#3b2a52',width=1)
+  # Black vinyl disc
+  c.create_oval(cx-38,cy-38,cx+38,cy+38,fill='#14131c',outline='#2e2a3d',width=1)
+  # Grooves
+  for r in (33,28,23,19):
+   c.create_oval(cx-r,cy-r,cx+r,cy+r,outline='#262235',width=1)
+  # Rotating iridescent sheen arcs!
+  a=self._lp_deg
+  c.create_arc(cx-34,cy-34,cx+34,cy+34,start=a,extent=36,style='arc',outline='#5f527f',width=4)
+  c.create_arc(cx-34,cy-34,cx+34,cy+34,start=a+180,extent=36,style='arc',outline='#6b4c6f',width=4)
+  c.create_arc(cx-25,cy-25,cx+25,cy+25,start=a+12,extent=24,style='arc',outline='#8a7db0',width=2)
+  c.create_arc(cx-25,cy-25,cx+25,cy+25,start=a+192,extent=24,style='arc',outline='#ff8fb0',width=2)
+  # Watermelon pink center label + tiny green rim + seeds!
+  c.create_oval(cx-14,cy-14,cx+14,cy+14,fill='#4cc47c',outline='')
+  c.create_oval(cx-12,cy-12,cx+12,cy+12,fill='#ff6088',outline='')
+  for k in range(3):
+   ra=math.radians(a+k*120)
+   sx,sy=cx+7*math.cos(ra),cy+7*math.sin(ra)
+   c.create_oval(sx-1.3,sy-1.3,sx+1.3,sy+1.3,fill='#1d1220',outline='')
+  # Spindle hole
+  c.create_oval(cx-2.5,cy-2.5,cx+2.5,cy+2.5,fill='#0f0c1d',outline='#ffdc91',width=1)
+  # Tonearm (drops onto record when ON, parks outside when OFF!)
+  px,py=92,22
+  tx,ty=(74,56) if self._lp_on else (96,74)
+  c.create_line(px,py,tx,ty,fill='#d9d0e8',width=2.5,capstyle='round')
+  c.create_oval(px-5,py-5,px+5,py+5,fill='#ffdc91',outline='#4a3362',width=1)
+  c.create_rectangle(tx-3,ty-2,tx+3,ty+4,fill='#ff6088' if self._lp_on else '#7f7296',outline='')
+  # ── Dual Bass-Booming Stereo Speakers + Shockwave Rings + 5-Bar LED EQ! ──
+  beat=max(0.0,min(1.0,self._lp_beat)) if self._lp_on else 0.0
+  import random as _rnd
+  for idx,sx0 in enumerate((110,148)):
+   hop=beat*3.2
+   ytop=14-hop;ybot=98-hop*0.35
+   c.create_rectangle(sx0,ytop,sx0+31,ybot,fill='#1d1532',outline='#ff7aa2' if beat>0.58 else '#4d3966',width=1.5 if beat>0.58 else 1)
+   # Top tweeter pulsing + bright gold/pink flash on beat!
+   tr=5.5+beat*2.0
+   tcx,tcy=sx0+15.5,28-hop
+   c.create_oval(tcx-tr,tcy-tr,tcx+tr,tcy+tr,fill='#0d0a16',outline='#ffdc91' if beat>0.4 else '#5b4d70',width=1.2)
+   c.create_oval(tcx-2.4-beat,tcy-2.4-beat,tcx+2.4+beat,tcy+2.4+beat,fill='#ff8fb0' if self._lp_on else '#463b59',outline='')
+   # Main BIG bass-pumping woofer cone!
+   wcx,wcy=sx0+15.5,61-hop*0.8
+   wr=7.5+beat*5.2
+   if beat>0.5:
+    sr=11.5+(beat-0.5)*7.5
+    c.create_oval(wcx-sr,wcy-sr,wcx+sr,wcy+sr,outline='#ff6088',width=1.5)
+   c.create_oval(wcx-12.5,wcy-12.5,wcx+12.5,wcy+12.5,fill='#0c0914',outline='#7a5e99',width=1)
+   c.create_oval(wcx-wr,wcy-wr,wcx+wr,wcy+wr,fill='#26193f',outline='#ff6088' if beat>0.45 else '#ff9db6',width=2 if beat>0.5 else 1.5)
+   cr=3.2+beat*2.8
+   c.create_oval(wcx-cr,wcy-cr,wcx+cr,wcy+cr,fill='#ff6088' if self._lp_on else '#4e4263',outline='')
+   # 5-bar bouncing LED equalizer inside each speaker!
+   for bi in range(5):
+    bx=sx0+5+bi*5
+    bh=int(2+beat*(10+_rnd.randint(0,5)) if self._lp_on else 2)
+    bcol='#ff6088' if bh>9 else ('#ffda8a' if bh>6 else '#7ce8a8')
+    c.create_line(bx,ybot-4,bx,ybot-4-bh,fill=bcol if self._lp_on else '#3f3452',width=2.5,capstyle='round')
+  # Status badge + tiny live-audio SYNC dot!
+  _lbl=('LP LIVE' if self._lp_live else 'LP ON') if self._lp_on else 'LP OFF'
+  c.create_text(10,11,text=_lbl,anchor='w',fill='#7ce8a8' if (self._lp_on and self._lp_live) else ('#ff8fb0' if self._lp_on else '#8c7da3'),font=('Pretendard',7,'bold'))
+  # Floating musical notes!
+  for nx,ny,sym,life in self._lp_notes:
+   c.create_text(nx,ny,text=sym,fill='#ffb8cd' if life>0.5 else '#ffda93',font=('Pretendard',9,'bold'))
+ def _tick_lp(self):
+  import random,math
+  if not hasattr(self,'_lp'):return
+  try:
+   _live=None
+   try:
+    import mmap,struct
+    if self._lp_mm is None:
+     self._lp_mm=mmap.mmap(-1,32,r'Local\LumiPulseAudioV1',access=mmap.ACCESS_READ)
+    self._lp_mm.seek(0)
+    _raw=self._lp_mm.read(32)
+    _v=float(struct.unpack_from('<d',_raw,4)[0])
+    if 0.001<_v<=1.5:_live=min(1.0,_v)
+   except Exception:
+    self._lp_mm=None
+   if self._lp_on:
+    if _live is not None:
+     self._lp_live=True;self._lp_beat=self._lp_beat*0.25+_live*0.75
+    else:
+     self._lp_live=False;self._lp_beat=(math.sin(math.radians(self._lp_deg*2.5))+1)*0.45
+    self._lp_deg=(self._lp_deg+5+self._lp_beat*10)%360
+    if random.random()<(0.06+self._lp_beat*0.2):
+     self._lp_notes.append([random.randint(18,76),52,random.choice(('♪','♫')),1.0])
+   else:
+    self._lp_beat*=0.7
+   self._lp_notes=[[x+0.25,y-1.1,s,l-0.03] for x,y,s,l in self._lp_notes if l>0.05 and y>4]
+   self._draw_lp()
+   self._lp.lift()
+  except Exception:
+   pass
+  finally:
+   try:self.c.after(50,self._tick_lp)
+   except Exception:pass
  def switch(self,key):
   if self.life.savedlight is not None:
    self.life.savedlight=None;self.cfg[key]=False;self.last=None
@@ -632,6 +773,7 @@ class Room:
   layer.putalpha(alpha)
   self.foreground=ImageTk.PhotoImage(layer.resize((layer.width//2,layer.height//2),Image.Resampling.LANCZOS))
   self.c.itemconfigure(self.door_layer,image=self.foreground)
+  self.c.tag_raise('r3d_hud')
   self.c.coords(self.door_layer,bounds[0]//2,bounds[1]//2)
   self.cover=cover
  def hit(self,u,v):
